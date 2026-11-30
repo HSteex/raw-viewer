@@ -39,6 +39,18 @@ class Prefs(context: Context) {
     private val _debugLog = MutableStateFlow(sp.getBoolean("debugLog", false))
     val debugLog: StateFlow<Boolean> = _debugLog.asStateFlow()
 
+    private val _tags = MutableStateFlow(
+        sp.getString("tags", null)?.split('\n')?.filter { it.isNotBlank() } ?: listOf("Da editare", "Da stampare")
+    )
+    /** Tag disponibili, nell'ordine scelto dall'utente. */
+    val tags: StateFlow<List<String>> = _tags.asStateFlow()
+
+    fun setTags(v: List<String>) {
+        val clean = v.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        _tags.value = clean
+        sp.edit().putString("tags", clean.joinToString("\n")).apply()
+    }
+
     private val _importFormat = MutableStateFlow(
         runCatching { ImportFormat.valueOf(sp.getString("importFormat", null) ?: "JPEG") }.getOrDefault(ImportFormat.JPEG)
     )

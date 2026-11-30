@@ -26,16 +26,18 @@ data class Filter(
     val lenses: Set<String> = emptySet(),
     val orient: OrientFilter = OrientFilter.ALL,
     val isoMax: Int? = null,
+    /** Scatti con almeno uno di questi tag (vuoto = nessun vincolo). */
+    val tags: Set<String> = emptySet(),
 ) {
     /** Quanti filtri avanzati sono attivi. */
     val advancedCount: Int
         get() = (if (films.isNotEmpty()) 1 else 0) + (if (lenses.isNotEmpty()) 1 else 0) +
-            (if (orient != OrientFilter.ALL) 1 else 0) + (if (isoMax != null) 1 else 0)
+            (if (orient != OrientFilter.ALL) 1 else 0) + (if (isoMax != null) 1 else 0) + (if (tags.isNotEmpty()) 1 else 0)
 
     val isDefault: Boolean
         get() = flag == FlagFilter.ALL && minStars == 0 && type == TypeFilter.ALL && folder == null && advancedCount == 0
 
-    fun clearAdvanced() = copy(films = emptySet(), lenses = emptySet(), orient = OrientFilter.ALL, isoMax = null)
+    fun clearAdvanced() = copy(films = emptySet(), lenses = emptySet(), orient = OrientFilter.ALL, isoMax = null, tags = emptySet())
 }
 
 sealed interface GridItem {
@@ -101,7 +103,8 @@ object Library {
                 TypeFilter.HAS_RAW -> s.raw != null
             }
             flagOk && typeOk && r.stars >= f.minStars && (f.folder == null || s.relDir == f.folder) &&
-                (f.advancedCount == 0 || advancedOk(metas[s.key], f))
+                (f.tags.isEmpty() || r.tags.any { it in f.tags }) &&
+                (f.advancedCount - (if (f.tags.isNotEmpty()) 1 else 0) == 0 || advancedOk(metas[s.key], f))
         }
         val off = mtimeOffset(shots, metas)
         return when (f.sort) {

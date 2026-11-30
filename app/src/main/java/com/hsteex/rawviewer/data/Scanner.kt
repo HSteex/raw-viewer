@@ -45,13 +45,25 @@ object Scanner {
         }
     }
 
-    suspend fun scan(context: Context, tree: Uri, counter: AtomicInteger): List<MediaFile> =
+    /**
+     * Cosa serve per scrivere i voti sulla SD: document id di ogni cartella (per creare file) e
+     * i file .xmp già presenti, per cartella + nome senza estensione in minuscolo ("100_fuji/dscf5012").
+     */
+    class Extras {
+        val dirs = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val sidecars = java.util.concurrent.ConcurrentHashMap<String, Uri>()
+    }
+
+    fun sidecarKey(relDir: String, baseName: String) = (if (relDir.isEmpty()) baseName else "$relDir/$baseName").lowercase()
+
+    suspend fun scan(context: Context, tree: Uri, counter: AtomicInteger, extras: Extras? = null): List<MediaFile> =
         withContext(io) {
             val resolver = context.contentResolver
             val out = ConcurrentLinkedQueue<MediaFile>()
             val rootId = DocumentsContract.getTreeDocumentId(tree)
 
             suspend fun scanDir(docId: String, rel: String) {
+                extras?.dirs?.put(rel, docId)
                 coroutineScope {
                     val subdirs = ArrayList<Pair<String, String>>()
                     val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
@@ -67,6 +79,12 @@ object Scanner {
                                 continue
                             }
                             if (name.startsWith("._")) continue // file spazzatura di macOS
+                            if (extras != null && name.endsWith(".xmp", ignoreCase = true)) {
+                                // solo il nome usato da Lightroom ("DSCF5012.xmp"); "DSCF5012.RAF.xmp" è di altri programmi
+                                val base = name.dropLast(4)
+                                if ('.' !in base) extras.sidecars[sidecarKey(rel, base)] = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                                continue
+                            }
                             val kind = classify(name) ?: continue
                             val size = if (c.isNull(3)) 0L else c.getLong(3)
                             val mod = if (c.isNull(4)) 0L else c.getLong(4)

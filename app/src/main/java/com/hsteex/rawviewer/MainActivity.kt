@@ -2,6 +2,7 @@ package com.hsteex.rawviewer
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,11 +18,18 @@ import com.hsteex.rawviewer.ui.SettingsScreen
 import com.hsteex.rawviewer.ui.ViewerScreen
 
 class MainActivity : ComponentActivity() {
+    private val vm: MainViewModel by viewModels()
+
+    override fun onStop() {
+        super.onStop()
+        // schermo spento o altra app: si scrivono sulla SD i voti non ancora salvati
+        vm.onAppBackground()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val vm: MainViewModel = viewModel()
             val dynamic by vm.prefs.dynamicColor.collectAsStateWithLifecycle()
             RawTheme(dynamic = dynamic) {
                 AppRoot(vm)

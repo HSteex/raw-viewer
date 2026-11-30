@@ -59,6 +59,12 @@ import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import com.hsteex.rawviewer.Screen
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
@@ -71,6 +77,7 @@ fun SettingsScreen(vm: MainViewModel) {
     val timings by p.showTimings.collectAsStateWithLifecycle()
     val dynamic by p.dynamicColor.collectAsStateWithLifecycle()
     val debugLog by p.debugLog.collectAsStateWithLifecycle()
+    val tags by p.tags.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var cacheSize by remember { mutableLongStateOf(-1L) }
@@ -146,6 +153,44 @@ fun SettingsScreen(vm: MainViewModel) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
                     }
                 }
+            }
+
+            Section("Tag") {
+                tags.forEachIndexed { i, t ->
+                    if (i > 0) Divider()
+                    Row(
+                        Modifier.fillMaxWidth().background(Surface1).padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Label, null, tint = StarYellow, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(t, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { p.setTags(tags - t) }) { Icon(Icons.Filled.Close, "Togli il tag $t") }
+                    }
+                }
+                if (tags.isNotEmpty()) Divider()
+                var newTag by remember { mutableStateOf("") }
+                Row(
+                    Modifier.fillMaxWidth().background(Surface1).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = newTag, onValueChange = { newTag = it.take(30) },
+                        label = { Text("Nuovo tag") }, singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        enabled = newTag.isNotBlank(),
+                        onClick = { p.setTags(tags + newTag); newTag = "" },
+                    ) { Icon(Icons.Filled.Add, "Aggiungi tag") }
+                }
+                Divider()
+                LabeledRow(
+                    "Voti sulla SD (Lightroom)",
+                    "Stelle, ✗ e tag si salvano accanto alle foto come file .xmp quando esci dal visualizzatore " +
+                        "o metti l'app in background. ✓ diventa l'etichetta \"Verde\" e la parola chiave \"Da scaricare\". " +
+                        "Un .xmp non creato da RAW Viewer non viene mai toccato.",
+                )
             }
 
             Section("Griglia") {

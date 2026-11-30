@@ -124,6 +124,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SdCard
+import androidx.compose.material.icons.automirrored.filled.Label
 
 private class ImportRequest(val shots: List<Shot>, val title: String)
 
@@ -164,6 +168,21 @@ fun BrowserScreen(vm: MainViewModel) {
 
     var importReq by remember { mutableStateOf<ImportRequest?>(null) }
     val dismissedWork by vm.dismissedImport.collectAsStateWithLifecycle()
+    val tagList by vm.prefs.tags.collectAsStateWithLifecycle()
+    val xmpPending by vm.xmpPending.collectAsStateWithLifecycle()
+    val canWriteSd by vm.canWriteSd.collectAsStateWithLifecycle()
+    val xmpStatus by vm.xmpStatus.collectAsStateWithLifecycle()
+    val xmpSaving by vm.xmpSaving.collectAsStateWithLifecycle()
+    // per dare il permesso di scrittura si riceglie la stessa cartella (Android non permette di chiederlo altrimenti)
+    val grantWrite = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.openTree(uri)
+    }
+    LaunchedEffect(xmpStatus) {
+        if (xmpStatus != null) {
+            delay(4000)
+            vm.xmpStatus.value = null
+        }
+    }
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     val picked = remember(allShots, ratings) { allShots.count { ratings[it.key]?.flag == Flag.PICK } }
@@ -314,6 +333,11 @@ fun BrowserScreen(vm: MainViewModel) {
                                     leadingIcon = { Icon(Icons.Filled.Refresh, null) },
                                     onClick = { more = false; vm.startScan() },
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Salva i voti sulla SD ora") },
+                                    leadingIcon = { Icon(Icons.Filled.SaveAlt, null) },
+                                    onClick = { more = false; vm.syncXmp() },
+                                )
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
@@ -340,6 +364,11 @@ fun BrowserScreen(vm: MainViewModel) {
                 }
 
                 ImportStatus(work, dismissedWork, onCancel = { vm.cancelImport() }, onDismiss = { vm.dismissImport(it) })
+                XmpStatusRow(
+                    pending = xmpPending, canWrite = canWriteSd, saving = xmpSaving, status = xmpStatus,
+                    onSave = { vm.syncXmp() },
+                    onGrant = { grantWrite.launch(root?.uri) },
+                )
                 FilterBar(
                     filter = filter, folders = folders,
                     onChange = { vm.filter.value = it },
@@ -354,6 +383,8 @@ fun BrowserScreen(vm: MainViewModel) {
                     onReject = { vm.setFlag(selection, Flag.REJECT) },
                     onClearFlag = { vm.setFlag(selection, Flag.NONE) },
                     onStars = { vm.setStars(selection, it) },
+                    tags = tagList,
+                    onTag = { t -> vm.setTag(selection, t, true) },
                     onCompare = {
                         val s = vm.selectedShots()
                         if (s.size == 2) vm.openCompare(s[0].key, s[1].key, filtered.map { it.key })
@@ -366,7 +397,7 @@ fun BrowserScreen(vm: MainViewModel) {
     }
 
     if (showAdvanced) {
-        AdvancedFilterSheet(filter, metas.values, onChange = { vm.filter.value = it }, onDismiss = { showAdvanced = false })
+        AdvancedFilterSheet(filter, metas.values, tagList, onChange = { vm.filter.value = it }, onDismiss = { showAdvanced = false })
     }
 
     importReq?.let { req ->
@@ -381,6 +412,38 @@ fun BrowserScreen(vm: MainViewModel) {
                 if (selecting) vm.clearSelection()
             },
         )
+    }
+}
+
+/** Stato del salvataggio dei voti sulla SD: quanti ne mancano, permesso, esito dell'ultimo salvataggio. */
+@Composable
+private fun XmpStatusRow(
+    pending: Int,
+    canWrite: Boolean,
+    saving: Boolean,
+    status: String?,
+    onSave: () -> Unit,
+    onGrant: () -> Unit,
+) {
+    val (text, action, onAction) = when {
+        saving -> Triple("Salvataggio dei voti sulla SD…", null, null)
+        status != null -> Triple(status, null, null)
+        pending > 0 && !canWrite -> Triple("$pending voti da salvare sulla SD: serve il permesso di scrittura", "Concedi", onGrant)
+        pending > 0 -> Triple("$pending voti da salvare sulla SD", "Salva ora", onSave)
+        else -> return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (saving) Icons.Filled.Sync else Icons.Filled.SdCard, null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(text, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        if (action != null && onAction != null) TextButton(onClick = onAction) { Text(action, fontSize = 13.sp) }
+        else Spacer(Modifier.height(40.dp))
     }
 }
 
@@ -523,6 +586,7 @@ private fun FilterBar(
 private fun AdvancedFilterSheet(
     filter: com.hsteex.rawviewer.data.Filter,
     metas: Collection<PhotoMeta>,
+    tags: List<String>,
     onChange: (com.hsteex.rawviewer.data.Filter) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -551,6 +615,15 @@ private fun AdvancedFilterSheet(
                     for (l in lenses) {
                         ColorChip(l, l in filter.lenses, Accent) {
                             onChange(filter.copy(lenses = if (l in filter.lenses) filter.lenses - l else filter.lenses + l))
+                        }
+                    }
+                }
+            }
+            if (tags.isNotEmpty()) {
+                SheetSection("Tag") {
+                    for (t in tags) {
+                        ColorChip(t, t in filter.tags, Accent) {
+                            onChange(filter.copy(tags = if (t in filter.tags) filter.tags - t else filter.tags + t))
                         }
                     }
                 }
@@ -664,6 +737,7 @@ private fun ShotCell(
             Modifier.align(Alignment.TopEnd).padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
+            if (rating.tags.isNotEmpty()) TagMarker()
             if (rating.downloaded) DownloadedMarker()
             FlagMarker(rating.flag)
         }
@@ -693,6 +767,8 @@ private fun SelectionBar(
     onReject: () -> Unit,
     onClearFlag: () -> Unit,
     onStars: (Int) -> Unit,
+    tags: List<String>,
+    onTag: (String) -> Unit,
     onCompare: () -> Unit,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
@@ -707,6 +783,13 @@ private fun SelectionBar(
                 DropdownMenuItem(text = { Text("Togli stelle") }, onClick = { stars = false; onStars(0) })
                 for (i in 1..5) DropdownMenuItem(text = { Text("★".repeat(i)) }, onClick = { stars = false; onStars(i) })
                 DropdownMenuItem(text = { Text("Togli ✓/✗") }, onClick = { stars = false; onClearFlag() })
+                for (t in tags) {
+                    DropdownMenuItem(
+                        text = { Text("Aggiungi tag \"$t\"") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null) },
+                        onClick = { stars = false; onTag(t) },
+                    )
+                }
             }
         }
         IconButton(onClick = onCompare, enabled = count == 2) { Icon(Icons.Filled.Compare, "Confronta (2)") }

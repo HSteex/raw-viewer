@@ -117,6 +117,7 @@ import kotlin.math.roundToInt
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.mutableIntStateOf
 import dev.chrisbanes.haze.HazeState
@@ -167,6 +168,7 @@ fun ViewerScreen(vm: MainViewModel, screen: Screen.Viewer) {
     val histogram by vm.prefs.showHistogram.collectAsStateWithLifecycle()
     val clipping by vm.prefs.showClipping.collectAsStateWithLifecycle()
     val focus by vm.prefs.showFocus.collectAsStateWithLifecycle()
+    val tagList by vm.prefs.tags.collectAsStateWithLifecycle()
     var afRequest by remember { mutableIntStateOf(0) }
     var afKey by remember { mutableStateOf<String?>(null) }
     val keys = screen.keys
@@ -319,6 +321,8 @@ fun ViewerScreen(vm: MainViewModel, screen: Screen.Viewer) {
                 hasAf = meta?.focusX != null,
                 onAfZoom = { afKey = currentKey; afRequest++ },
                 rawChoice = current?.takeIf { vm.repo.canDevelopRaw(it) }?.let { if (it.jpeg != null) "JPEG" else "Anteprima" },
+                tags = tagList, activeTags = rating.tags,
+                onTag = { t -> currentKey?.let { vm.toggleTag(it, t) } },
                 showRaw = showRaw, onRaw = { showRaw = it },
             ) {
                 current?.let { InfoContent(it, meta, compact = true) }
@@ -654,6 +658,9 @@ private fun ViewerDrawer(
     rawChoice: String?,
     showRaw: Boolean,
     onRaw: (Boolean) -> Unit,
+    tags: List<String>,
+    activeTags: Set<String>,
+    onTag: (String) -> Unit,
     info: @Composable () -> Unit,
 ) {
     val ring by animateColorAsState(
@@ -768,6 +775,12 @@ private fun ViewerDrawer(
                         AnalysisButton(Icons.Filled.Exposure, "Luci bruciate e ombre chiuse", clipping, onClipping)
                         AnalysisButton(Icons.Filled.CenterFocusStrong, "Messa a fuoco", focus, onFocus)
                         if (hasAf) AnalysisButton(Icons.Filled.ZoomIn, "Zoom al 100% sul punto AF", false, onAfZoom)
+                    }
+                    if (tags.isNotEmpty()) {
+                        DrawerLabel("Tag")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (t in tags) DrawerChip(t, Icons.AutoMirrored.Filled.Label, t in activeTags) { onTag(t) }
+                        }
                     }
                     DrawerLabel("Scatto")
                     info()

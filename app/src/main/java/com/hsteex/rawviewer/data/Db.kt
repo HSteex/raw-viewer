@@ -8,13 +8,14 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 
 /** Database interno: voti, cache dei metadati e cartelle recenti. */
-class Db(context: Context) : SQLiteOpenHelper(context, "rawviewer.db", null, 5) {
+class Db(context: Context) : SQLiteOpenHelper(context, "rawviewer.db", null, 6) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE ratings(key TEXT PRIMARY KEY, stars INTEGER NOT NULL DEFAULT 0, " +
-                "flag INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, downloaded INTEGER NOT NULL DEFAULT 0)"
+                "flag INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, downloaded INTEGER NOT NULL DEFAULT 0, tags TEXT)"
         )
+        db.execSQL("CREATE TABLE xmp_pending(key TEXT PRIMARY KEY)")
         db.execSQL(
             "CREATE TABLE meta(doc TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, date INTEGER, " +
                 "make TEXT, model TEXT, lens TEXT, exposure TEXT, fnum REAL, iso INTEGER, focal REAL, " +
@@ -36,14 +37,24 @@ class Db(context: Context) : SQLiteOpenHelper(context, "rawviewer.db", null, 5) 
         }
         // v5: le anteprime MPF Fuji erano scartate per errore (lettura lentissima): si rilegge
         if (oldVersion < 5) db.execSQL("DELETE FROM meta")
+        // v6: tag e voti da scrivere sulla SD (XMP)
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE ratings ADD COLUMN tags TEXT")
+            db.execSQL("CREATE TABLE xmp_pending(key TEXT PRIMARY KEY)")
+            // i voti dati finora non sono mai stati scritti: vanno tutti sulla SD alla prima occasione
+            db.execSQL("INSERT OR IGNORE INTO xmp_pending(key) SELECT key FROM ratings")
+        }
     }
 
     // ---------- ratings ----------
 
     fun loadRatings(): Map<String, Rating> {
         val out = HashMap<String, Rating>()
-        readableDatabase.rawQuery("SELECT key, stars, flag, downloaded FROM ratings", null).use { c ->
-            while (c.moveToNext()) out[c.getString(0)] = Rating(c.getInt(1), Flag.of(c.getInt(2)), c.getInt(3) != 0)
+        readableDatabase.rawQuery("SELECT key, stars, flag, downloaded, tags FROM ratings", null).use { c ->
+            while (c.moveToNext()) {
+                val tags = if (c.isNull(4)) emptySet() else c.getString(4).split('\n').filter { it.isNotBlank() }.toSet()
+                out[c.getString(0)] = Rating(c.getInt(1), Flag.of(c.getInt(2)), c.getInt(3) != 0, tags)
+            }
         }
         return out
     }
@@ -54,12 +65,14 @@ class Db(context: Context) : SQLiteOpenHelper(context, "rawviewer.db", null, 5) 
         try {
             val now = System.currentTimeMillis()
             for ((k, r) in changes) {
+                db.execSQL("INSERT OR IGNORE INTO xmp_pending(key) VALUES (?)", arrayOf(k))
                 if (r.isEmpty) {
                     db.delete("ratings", "key=?", arrayOf(k))
                 } else {
                     val v = ContentValues().apply {
                         put("key", k); put("stars", r.stars); put("flag", r.flag.code); put("updated", now)
                         put("downloaded", if (r.downloaded) 1 else 0)
+                        put("tags", r.tags.joinToString("\n").ifEmpty { null })
                     }
                     db.insertWithOnConflict("ratings", null, v, SQLiteDatabase.CONFLICT_REPLACE)
                 }
@@ -78,6 +91,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "rawviewer.db", null, 5) 
         try {
             val now = System.currentTimeMillis()
             for (k in keys) {
+                db.execSQL("INSERT OR IGNORE INTO xmp_pending(key) VALUES (?)", arrayOf(k))
                 db.execSQL(
                     "UPDATE ratings SET downloaded=1, flag=CASE WHEN flag=${Flag.PICK.code} THEN 0 ELSE flag END, updated=? WHERE key=?",
                     arrayOf<Any>(now, k),
@@ -101,6 +115,26 @@ class Db(context: Context) : SQLiteOpenHelper(context, "rawviewer.db", null, 5) 
             while (c.moveToNext()) out += c.getString(0)
         }
         return out
+    }
+
+    // ---------- voti da scrivere sulla SD ----------
+
+    fun pendingXmp(): Set<String> {
+        val out = HashSet<String>()
+        readableDatabase.rawQuery("SELECT key FROM xmp_pending", null).use { c -> while (c.moveToNext()) out += c.getString(0) }
+        return out
+    }
+
+    fun clearPendingXmp(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (k in keys) db.delete("xmp_pending", "key=?", arrayOf(k))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     // ---------- meta cache ----------

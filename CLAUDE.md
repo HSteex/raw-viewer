@@ -89,7 +89,14 @@ legge la SD con un **adattatore USB-C** e scrive in italiano: UI e messaggi in i
 ## Decisioni prese con l'utente
 
 - **Mai cancellare file dalla SD** (per ora non vuole nemmeno l'opzione).
-- Voti solo nel DB interno (niente XMP per ora).
+- Voti anche sulla SD come XMP per **Lightroom** (`data/XmpSync.kt`, "DSCF5012.xmp" accanto al RAF): stelle →
+  xmp:Rating, ✗ → -1, ✓ → etichetta "Verde" + parola chiave "Da scaricare", tag → dc:subject. Scrittura ibrida:
+  mai mentre si sfoglia; automatica all'uscita dal visualizzatore, al ritorno in Home e con l'app in background
+  (`MainActivity.onStop`), più "Salva i voti sulla SD ora" nel menu e indicatore in griglia. Coda `xmp_pending` nel DB
+  (v6). Non sovrascrive mai un .xmp senza il nostro marcatore `x:xmptk="RAW Viewer"` e non cancella niente.
+  Serve il permesso di scrittura sul tree: le cartelle aperte prima vanno riscelte ("Concedi").
+- Tag personalizzabili (`Prefs.tags`, default "Da editare", "Da stampare"): nel cassetto del visualizzatore, nella
+  barra di selezione, nei filtri avanzati; colonna `tags` in `ratings`.
 - Nel visualizzatore si parte da JPEG; RAW solo con il toggle.
 - Tema scuro.
 

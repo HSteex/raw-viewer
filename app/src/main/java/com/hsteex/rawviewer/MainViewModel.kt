@@ -36,6 +36,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -137,9 +138,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         // col visualizzatore aperto la banda della SD è tutta per la foto a schermo
         viewModelScope.launch {
+            var prev: Screen = Screen.Home
             screen.collect {
                 com.hsteex.rawviewer.data.DebugLog.d("app", "schermata: ${it.javaClass.simpleName}")
                 repo.setInteractive(it is Screen.Viewer || it is Screen.Compare)
+                // voti sulla SD: si scrivono quando si esce dal visualizzatore o si lascia la cartella,
+                // mai mentre si sfoglia (la banda della SD serve alle foto)
+                val leftViewer = (prev is Screen.Viewer || prev is Screen.Compare) && it == Screen.Browser
+                if (leftViewer || (prev == Screen.Browser && it == Screen.Home)) syncXmp()
+                prev = it
             }
         }
     }
@@ -166,8 +173,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openTree(uri: Uri) {
         val ctx = getApplication<Application>()
+        // lettura + scrittura (per i voti in XMP); se la scrittura non è concessa, almeno la lettura
         runCatching {
-            ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            ctx.contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }.onFailure {
+            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        if (uri == root.value?.uri) {
+            // stessa cartella riscelta per dare il permesso di scrittura: si salva subito
+            refreshXmpState()
+            syncXmp()
+            return
         }
         viewModelScope.launch(Dispatchers.IO) {
             val name = queryTreeName(uri)
@@ -193,6 +211,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 getApplication<Application>().contentResolver
                     .releasePersistableUriPermission(r.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching {
+                getApplication<Application>().contentResolver
+                    .releasePersistableUriPermission(r.uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             }
             roots.value = db.listRoots()
         }
@@ -225,7 +247,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             try {
-                val files = Scanner.scan(getApplication<Application>(), r.uri, counter)
+                val extras = Scanner.Extras()
+                val files = Scanner.scan(getApplication<Application>(), r.uri, counter, extras)
+                scanExtras = extras
                 val grouped = withContext(Dispatchers.Default) { Scanner.group(files, r.uri) }
                 val known = withContext(Dispatchers.IO) { repo.preloadInfos(grouped) }
                 ticker.cancel()
@@ -236,6 +260,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     "scan", "${files.size} file → ${grouped.size} scatti in ${System.currentTimeMillis() - t0} ms; " +
                         "metadati già in cache: ${known.size}",
                 )
+                refreshXmpState()
                 startIndexing(grouped)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -328,6 +353,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (metas.value[s.key] != m) metas.value = metas.value + (s.key to m)
     }
 
+    // ------------------------------------------------------------ voti sulla SD (XMP per Lightroom)
+
+    private val xmp = com.hsteex.rawviewer.data.XmpSync(app, db)
+    private var scanExtras = Scanner.Extras()
+    private val xmpMutex = kotlinx.coroutines.sync.Mutex()
+
+    /** Voti della cartella aperta non ancora scritti sulla SD. */
+    val xmpPending = MutableStateFlow(0)
+    /** false = la cartella è aperta in sola lettura: serve riceglierla per dare il permesso. */
+    val canWriteSd = MutableStateFlow(true)
+    /** Esito dell'ultimo salvataggio, da mostrare per qualche secondo (null = niente da dire). */
+    val xmpStatus = MutableStateFlow<String?>(null)
+    val xmpSaving = MutableStateFlow(false)
+
+    private fun refreshXmpState() {
+        val r = root.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            canWriteSd.value = xmp.canWrite(r.uri)
+            xmpPending.value = xmp.pendingCount(shots.value)
+        }
+    }
+
+    /** Scrive sulla SD i voti cambiati della cartella aperta. Automatico all'uscita dal visualizzatore e in background. */
+    fun syncXmp() {
+        val r = root.value ?: return
+        if (scan.value !is ScanState.Done) return
+        viewModelScope.launch(Dispatchers.IO) {
+            xmpMutex.withLock {
+                if (xmp.pendingCount(shots.value) == 0) {
+                    xmpPending.value = 0
+                    return@withLock
+                }
+                xmpSaving.value = true
+                val res = runCatching { xmp.sync(r.uri, shots.value, ratings.value, scanExtras) }.getOrNull()
+                xmpSaving.value = false
+                canWriteSd.value = xmp.canWrite(r.uri)
+                xmpPending.value = xmp.pendingCount(shots.value)
+                xmpStatus.value = when {
+                    res == null -> "Salvataggio sulla SD non riuscito"
+                    res.noPermission -> null
+                    res.failed > 0 -> "${res.failed} voti non salvati sulla SD (scheda rimossa?)"
+                    res.skippedForeign > 0 -> "Voti salvati sulla SD · ${res.skippedForeign} .xmp di altri programmi lasciati com'erano"
+                    res.written > 0 -> "✓ ${res.written} voti salvati sulla SD"
+                    else -> null
+                }
+            }
+        }
+    }
+
+    /** L'app va in background (schermo spento, altra app): ultimo momento per salvare. */
+    fun onAppBackground() = syncXmp()
+
     private suspend fun syncDownloaded() {
         val keys = withContext(Dispatchers.IO) { runCatching { db.loadDownloaded() }.getOrDefault(emptySet()) }
         val cur = ratings.value
@@ -339,6 +416,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             next[k] = old.copy(downloaded = true, flag = if (old.flag == Flag.PICK) Flag.NONE else old.flag)
         }
         ratings.value = next
+        refreshXmpState()
     }
 
     private fun flushMetas(buffer: ConcurrentHashMap<String, PhotoMeta>) {
@@ -367,7 +445,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val next = HashMap(current)
         for ((k, r) in changes) if (r.isEmpty) next.remove(k) else next[k] = r
         ratings.value = next
-        viewModelScope.launch(Dispatchers.IO) { db.saveRatings(changes) }
+        viewModelScope.launch(Dispatchers.IO) { db.saveRatings(changes); refreshXmpState() }
     }
 
     /** Su un solo scatto: ripremere lo stesso tasto toglie il flag. */
@@ -381,6 +459,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setStars(keys: Collection<String>, stars: Int) = applyRatings(keys) { it.copy(stars = stars) }
 
+    /** Attiva/disattiva un tag su uno scatto. */
+    fun toggleTag(key: String, tag: String) =
+        applyRatings(listOf(key)) { it.copy(tags = if (tag in it.tags) it.tags - tag else it.tags + tag) }
+
+    fun setTag(keys: Collection<String>, tag: String, on: Boolean) =
+        applyRatings(keys) { it.copy(tags = if (on) it.tags + tag else it.tags - tag) }
+
     fun undo() {
         val snap = undoSnapshot ?: return
         undoSnapshot = null
@@ -388,7 +473,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val next = HashMap(ratings.value)
         for ((k, r) in snap) if (r.isEmpty) next.remove(k) else next[k] = r
         ratings.value = next
-        viewModelScope.launch(Dispatchers.IO) { db.saveRatings(snap) }
+        viewModelScope.launch(Dispatchers.IO) { db.saveRatings(snap); refreshXmpState() }
     }
 
     // ------------------------------------------------------------ selezione

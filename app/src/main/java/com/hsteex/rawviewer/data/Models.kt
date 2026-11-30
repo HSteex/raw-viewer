@@ -50,11 +50,17 @@ enum class Flag(val code: Int) {
 }
 
 /** Voto di uno scatto. [downloaded]: già copiato sul telefono (non è un voto, ma vive nella stessa riga). */
-data class Rating(val stars: Int = 0, val flag: Flag = Flag.NONE, val downloaded: Boolean = false) {
+data class Rating(
+    val stars: Int = 0,
+    val flag: Flag = Flag.NONE,
+    val downloaded: Boolean = false,
+    /** Tag scelti dall'utente (es. "Da editare"): finiscono come parole chiave nell'XMP. */
+    val tags: Set<String> = emptySet(),
+) {
     /** Nessun voto dato (stelle o ✓/✗). */
     val isUnrated: Boolean get() = stars == 0 && flag == Flag.NONE
     /** Niente da salvare nel DB. */
-    val isEmpty: Boolean get() = isUnrated && !downloaded
+    val isEmpty: Boolean get() = isUnrated && !downloaded && tags.isEmpty()
 }
 
 data class PhotoMeta(

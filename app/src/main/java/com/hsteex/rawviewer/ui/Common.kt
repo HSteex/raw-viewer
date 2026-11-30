@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -144,6 +145,15 @@ fun FlagMarker(flag: Flag, modifier: Modifier = Modifier) {
         )
         Flag.NONE -> {}
     }
+}
+
+/** Scatto con almeno un tag (es. "Da editare"). */
+@Composable
+fun TagMarker(modifier: Modifier = Modifier) {
+    Icon(
+        Icons.AutoMirrored.Filled.Label, "Con tag", tint = Color.Black,
+        modifier = modifier.size(20.dp).clip(CircleShape).background(StarYellow).padding(3.dp),
+    )
 }
 
 /** Scatto già copiato sul telefono. */
